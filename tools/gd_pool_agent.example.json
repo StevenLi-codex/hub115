@@ -1,0 +1,33 @@
+{
+  "hub115_url": "http://127.0.0.1:18115",
+  "token_file": "/home/hermes/.config/hub115-gdpool/agent.token",
+  "worker_id": "london",
+  "hostname": "london",
+  "proxy_url": "socks5h://127.0.0.1:10808",
+  "rclone_bin": "rclone",
+  "transfers": 4,
+  "checkers": 8,
+  "stats_interval_seconds": 5,
+  "heartbeat_interval_seconds": 10,
+  "poll_interval_seconds": 3,
+  "retries": 1,
+  "rclone_extra_args": [],
+  "accounts": [
+    {
+      "drive_id": 1,
+      "name": "asuka",
+      "email": "asuka@example.com",
+      "rclone_config": "/opt/emby-oracle/RcloneJ1900/rclone.conf",
+      "remote": "gdrive01",
+      "team_drive": "0AExampleTeamDriveId"
+    },
+    {
+      "drive_id": 2,
+      "name": "lcxsteven0225",
+      "email": "lcxsteven0225@example.com",
+      "rclone_config": "/opt/emby-oracle/RcloneJ1900/rclone.conf",
+      "remote": "gdrive02",
+      "team_drive": "0AExampleTeamDriveId"
+    }
+  ]
+}

@@ -278,6 +278,7 @@
         tasks: { title: "任务中心", load: (sub) => (window.HubTasks ? window.HubTasks.load(sub) : Promise.resolve()) },
         users: { title: "用户管理", load: () => loadUsersPage() },
         pool: { title: "账号与缓存", load: () => loadPoolPage() },
+        gdpool: { title: "GD 号池", load: () => (window.HubGdPool ? window.HubGdPool.load() : Promise.resolve()) },
         logs: { title: "系统日志", load: () => loadLogs() },
         settings: { title: "系统设置", load: (sub) => loadSettings(sub) },
     };

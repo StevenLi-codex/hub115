@@ -87,6 +87,8 @@ from ..drive import DirCachePolicyStore, DriveApplier, DriveError, DriveService
 from ..drive.embydelete import EmbyDeleteService, parse_payload
 from ..drive.scope import load_mapping_scopes
 from ..media import MediaProbeError, MediaProbeService
+from ..gdpool import GdPoolService
+from ..gdpool import api as gdpool_api
 from ..playback.accounts import AccountManager, mask_uid
 from ..storages import StorageBrowseService, StorageError, StorageMountRegistry
 from ..storages.base import MOUNT_KINDS, join_rel_path
@@ -375,6 +377,7 @@ class WebApp:
         )
         self.clouds = CloudRegistry(lambda: self.cfg, self.vault)
         self.gdrive = GDriveBrowseService(self.clouds, logger=self.log.info, policy_store=self.dir_policies)
+        self.gdpool = GdPoolService(lambda: self.cfg, self.vault, logger=self.log.info)
         self.p115_extra_reg = P115ExtraAccountRegistry(lambda: self.cfg, self.vault)
         self.p115_extra = P115ExtraBrowseService(self.p115_extra_reg, logger=self.log.info)
         self._p115_drives_lock = threading.Lock()
@@ -3544,6 +3547,12 @@ def _make_handler(app: WebApp, *, verbose: bool) -> type[http.server.BaseHTTPReq
                 self._err(401, "未登录或会话已过期")
                 return
 
+            if path.startswith("/api/gdpool/"):
+                if gdpool_api.handle_panel_get(self, app, path, qs):
+                    return
+                self._err(404, "unknown gdpool api")
+                return
+
             if path == "/api/overview":
                 if qs.get("force"):
                     app.db_summary(force=True)
@@ -4138,6 +4147,20 @@ def _make_handler(app: WebApp, *, verbose: bool) -> type[http.server.BaseHTTPReq
                     extra={"Set-Cookie": f"{COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict{sec_attr}"},
                 )
                 return
+            # GD 号池 Worker 接口：专用 Bearer 令牌鉴权（不经过面板会话与 X-Hub115）
+            if gdpool_api.is_agent_path(path):
+                if not gdpool_api.authorize_agent(self, app):
+                    self.close_connection = True
+                    try:
+                        n = int(self.headers.get("Content-Length") or 0)
+                        if 0 < n <= 4096:
+                            self.rfile.read(n)
+                    except Exception:
+                        pass
+                    self._err(401, "无效的 Agent 令牌")
+                    return
+                gdpool_api.handle_agent_post(self, app, path, self._read_json())
+                return
             # 先鉴权再读取请求体，防止未登录恶意声明 2MB Content-Length 耗尽内存与线程
             if not self._authed():
                 self.close_connection = True
@@ -4236,6 +4259,12 @@ def _make_handler(app: WebApp, *, verbose: bool) -> type[http.server.BaseHTTPReq
                     return
 
             body = self._read_json()
+
+            if path.startswith("/api/gdpool/"):
+                if gdpool_api.handle_panel_post(self, app, path, body):
+                    return
+                self._err(404, "unknown gdpool api")
+                return
 
             if path == "/api/auth/password":
                 old = str(body.get("old") or "")
@@ -5498,6 +5527,7 @@ def serve_web(cfg: HubConfig, *, host: Optional[str] = None, port: Optional[int]
     app.rapid_runner.start()
     app.tidy_runner.start()
     app.backup_scheduler.start()
+    app.gdpool.start()
 
     def _prewarm_bg() -> None:
         time.sleep(1.5)
@@ -5525,6 +5555,7 @@ def serve_web(cfg: HubConfig, *, host: Optional[str] = None, port: Optional[int]
         app.p115_extra.close()
         app.storage.close()
         app.p115_uploads.close()
+        app.gdpool.stop()
         app.backup_scheduler.stop()
         app.tidy_runner.stop()
         app.rapid_runner.stop()

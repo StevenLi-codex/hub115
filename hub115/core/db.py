@@ -23,7 +23,7 @@ from typing import Any, Iterator, Optional
 
 from .contracts import MasterFileRef
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 _VERIFIED_DB_KEYS: set[tuple[str, int]] = set()
 _VERIFIED_RO_DB_KEYS: set[tuple[str, int]] = set()
 
@@ -816,6 +816,103 @@ CREATE TABLE IF NOT EXISTS p115_accounts (
 );
 """
 
+_MIGRATION_V11 = """
+-- ========== Phase 11：GD 号池（滚动 24h 用量账本 + 直传共享盘调度 + London Worker 状态，纯增量） ==========
+CREATE TABLE IF NOT EXISTS gd_pool_meta (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+) WITHOUT ROWID;
+INSERT OR IGNORE INTO gd_pool_meta(key, value) VALUES ('daily_cap_bytes', '805306368000');
+
+CREATE TABLE IF NOT EXISTS gd_pool_accounts (
+  drive_id         INTEGER PRIMARY KEY REFERENCES cloud_drives(id) ON DELETE CASCADE,
+  daily_cap_bytes  INTEGER NOT NULL DEFAULT 0,
+  cooldown_until   INTEGER NOT NULL DEFAULT 0,
+  cooling_reason   TEXT    NOT NULL DEFAULT '',
+  last_error       TEXT    NOT NULL DEFAULT '',
+  last_assigned_at INTEGER NOT NULL DEFAULT 0,
+  updated_at       INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS gd_usage_events (
+  id         INTEGER PRIMARY KEY,
+  drive_id   INTEGER NOT NULL REFERENCES cloud_drives(id) ON DELETE CASCADE,
+  ts         INTEGER NOT NULL,
+  bytes      INTEGER NOT NULL,
+  job_id     INTEGER NOT NULL DEFAULT 0,
+  file_id    INTEGER NOT NULL DEFAULT 0,
+  note       TEXT    NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_gd_usage_drive_ts ON gd_usage_events(drive_id, ts);
+
+CREATE TABLE IF NOT EXISTS gd_jobs (
+  id                    INTEGER PRIMARY KEY,
+  name                  TEXT    NOT NULL,
+  source_kind           TEXT    NOT NULL CHECK (source_kind IN ('gd','local')),
+  source_drive_id       INTEGER NOT NULL DEFAULT 0,
+  source_folder_id      TEXT    NOT NULL DEFAULT '',
+  source_folder_path    TEXT    NOT NULL DEFAULT '',
+  source_local_path     TEXT    NOT NULL DEFAULT '',
+  target_shared_drive_id TEXT   NOT NULL DEFAULT '',
+  target_folder_id      TEXT    NOT NULL DEFAULT '',
+  target_folder_path    TEXT    NOT NULL DEFAULT '',
+  state                 TEXT    NOT NULL DEFAULT 'queued' CHECK (state IN
+                          ('queued','running','waiting-cooling','waiting-capacity','paused','cancelled','done','error')),
+  paused                INTEGER NOT NULL DEFAULT 0,
+  control               TEXT    NOT NULL DEFAULT '' CHECK (control IN ('','pause','cancel')),
+  created_at            INTEGER NOT NULL,
+  started_at            INTEGER NOT NULL DEFAULT 0,
+  finished_at           INTEGER NOT NULL DEFAULT 0,
+  updated_at            INTEGER NOT NULL,
+  error                 TEXT    NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_gd_jobs_state ON gd_jobs(state, id);
+
+CREATE TABLE IF NOT EXISTS gd_job_files (
+  id               INTEGER PRIMARY KEY,
+  job_id           INTEGER NOT NULL REFERENCES gd_jobs(id) ON DELETE CASCADE,
+  rel_path         TEXT    NOT NULL,
+  size             INTEGER NOT NULL DEFAULT 0,
+  state            TEXT    NOT NULL DEFAULT 'pending' CHECK (state IN
+                     ('pending','assigned','uploading','done','error','cancelled','skipped')),
+  assigned_drive_id INTEGER,
+  bytes_done       INTEGER NOT NULL DEFAULT 0,
+  error            TEXT    NOT NULL DEFAULT '',
+  attempts         INTEGER NOT NULL DEFAULT 0,
+  next_try_at      INTEGER NOT NULL DEFAULT 0,
+  wait_reason      TEXT    NOT NULL DEFAULT '',
+  updated_at       INTEGER NOT NULL,
+  UNIQUE (job_id, rel_path)
+);
+CREATE INDEX IF NOT EXISTS idx_gd_jf_job_state ON gd_job_files(job_id, state);
+CREATE INDEX IF NOT EXISTS idx_gd_jf_drive     ON gd_job_files(assigned_drive_id, state);
+
+CREATE TABLE IF NOT EXISTS gd_workers (
+  worker_id TEXT PRIMARY KEY,
+  hostname  TEXT NOT NULL DEFAULT '',
+  version   TEXT NOT NULL DEFAULT '',
+  last_seen INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS gd_worker_accounts (
+  worker_id       TEXT    NOT NULL REFERENCES gd_workers(worker_id) ON DELETE CASCADE,
+  drive_id        INTEGER NOT NULL,
+  state           TEXT    NOT NULL DEFAULT 'idle',
+  current_file_id INTEGER,
+  current_path    TEXT    NOT NULL DEFAULT '',
+  bytes_done      INTEGER NOT NULL DEFAULT 0,
+  size            INTEGER NOT NULL DEFAULT 0,
+  speed           REAL    NOT NULL DEFAULT 0,
+  files_done      INTEGER NOT NULL DEFAULT 0,
+  files_total     INTEGER NOT NULL DEFAULT 0,
+  error           TEXT    NOT NULL DEFAULT '',
+  updated_at      INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (worker_id, drive_id)
+) WITHOUT ROWID;
+"""
+
 MIGRATIONS: list[tuple[int, str]] = [
     (1, _MIGRATION_V1),
     (2, _MIGRATION_V2),
@@ -827,6 +924,7 @@ MIGRATIONS: list[tuple[int, str]] = [
     (8, _MIGRATION_V8),
     (9, _MIGRATION_V9),
     (10, _MIGRATION_V10),
+    (11, _MIGRATION_V11),
 ]
 
 
