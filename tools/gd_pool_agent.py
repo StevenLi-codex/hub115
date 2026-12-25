@@ -239,6 +239,7 @@ class AccountCfg:
     rclone_config: Path
     remote: str
     team_drive: str = ""
+    source_remote: str = ""
     enabled: bool = True
 
 
@@ -293,6 +294,7 @@ def load_config(path: Path) -> AgentConfig:
                 rclone_config=Path(rconf).expanduser(),
                 remote=remote,
                 team_drive=str(item.get("team_drive") or "").strip(),
+                source_remote=str(item.get("source_remote") or "").strip(),
                 enabled=bool(item.get("enabled", True)),
             )
         )
@@ -563,12 +565,14 @@ class WorkerAgent:
             if not src_acct.rclone_config.is_file():
                 raise RcloneConfigError(f"源 rclone 配置不存在: {src_acct.rclone_config}")
             src_text = src_acct.rclone_config.read_text(encoding="utf-8")
+            overrides: dict[str, Optional[str]] = {}
+            if not src_acct.source_remote:
+                overrides["team_drive"] = src_acct.team_drive or None
+            if source.get("folder_id") or not src_acct.source_remote:
+                overrides["root_folder_id"] = str(source.get("folder_id") or "") or None
             src_lines = override_section(
-                extract_remote_section(src_text, src_acct.remote),
-                {
-                    "team_drive": src_acct.team_drive or None,
-                    "root_folder_id": str(source.get("folder_id") or "") or None,
-                },
+                extract_remote_section(src_text, src_acct.source_remote or src_acct.remote),
+                overrides,
             )
             sections.append("[hub115_src]\n" + "\n".join(src_lines))
             base = "" if source.get("folder_id") else str(source.get("folder_path") or "")
@@ -639,7 +643,9 @@ class WorkerAgent:
             "2",
         ]
         if str(source.get("kind") or "local") == "gd":
-            cmd.append("--drive-server-side-across-configs")
+            # A separate source may not be readable by the destination identity.
+            if not self.accounts_by_drive[int(source["drive_id"])].source_remote:
+                cmd.append("--drive-server-side-across-configs")
         cmd.extend(self.cfg.rclone_extra_args)
         return cmd
 
